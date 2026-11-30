@@ -1,13 +1,24 @@
 {
-  "token": "39|bNL9lr0eFQXItriZhM3khHTCTcuStXZP1i4Gj7cGdb92c16f",
+  "token": "1261|DmVhbKvQHB8D2s3wlV9SN25EqVjGZnxqGBSk9saM592f8770",
   "user": {
-    "id": 847,
-    "name": "20047099",
-    "dni": "20047099",
+    "id": 2073,
+    "name": "45532962",
+    "email": null,
+    "dni": "45532962",
     "es_activo": 1,
     "role_id": 7,
-    "establecimiento_id": 52,
-    "created_at": "2025-12-15T17:16:29.000000Z",
-    "updated_at": "2025-12-15T17:16:29.000000Z"
+    "establecimiento_id": 64,
+    "microred_id": null,
+    "servicio_id": null,
+    "created_at": "2025-12-15T17:23:18.000000Z",
+    "updated_at": "2026-11-27T21:08:33.000000Z",
+    "role": {
+      "id": 7,
+      "nombre": "TRABAJADOR"
+    },
+    "establecimiento": {
+      "id": 64,
+      "nombre": "SEDE RED SALUD HUANUCO"
+    }
   }
 }
