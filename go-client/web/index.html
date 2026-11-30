@@ -28,6 +28,12 @@
 
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
+    <!-- Banner discreto de actualización disponible -->
+    <div id="update-banner" class="update-banner" hidden>
+      <span id="update-banner-text">Nueva versión disponible.</span>
+      <button id="btn-update-now" class="btn btn-primary btn-sm" type="button">Actualizar ahora</button>
+    </div>
+
     <!-- Vista Login (limpia, sobria, sin código de máquina) -->
     <section id="view-login" class="login-wrapper" hidden>
       <div class="card login-card">
@@ -150,6 +156,21 @@
       <div class="modal-footer">
         <button class="btn btn-ghost" id="btn-cancel-logout" type="button">Cancelar</button>
         <button class="btn btn-danger-solid" id="btn-confirm-logout" type="button">Sí, cerrar sesión</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Actualización requerida (HTTP 426) -->
+  <div id="modal-426" class="modal-backdrop" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-icon modal-icon-info">
+        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </div>
+      <h3>Actualización disponible</h3>
+      <p id="modal-426-msg" class="muted">Hay una nueva versión del marcador de asistencia.</p>
+      <div class="modal-footer">
+        <a id="btn-426-link" class="btn btn-ghost" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir descarga</a>
+        <button id="btn-426-update" class="btn btn-primary" type="button">Actualizar ahora</button>
       </div>
     </div>
   </div>

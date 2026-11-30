@@ -1,45 +1,91 @@
 package api
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"marcador-asistencia/config"
 )
 
-func TestClientSendsRequiredHeaders(t *testing.T) {
-	var gotClient, gotVersion, gotAccept, gotAuth string
+func verifyLikeLaravel(t *testing.T, r *http.Request, body []byte, secret string) {
+	t.Helper()
+	ts := r.Header.Get("X-Timestamp")
+	nonce := r.Header.Get("X-Nonce")
+	sig := r.Header.Get("X-Signature")
+	if ts == "" || nonce == "" || sig == "" {
+		t.Fatalf("missing signature headers: ts=%q nonce=%q sig=%q", ts, nonce, sig)
+	}
+
+	path := "/" + strings.TrimLeft(r.URL.Path, "/")
+	canonical := strings.ToUpper(r.Method) + "\n" + path + "\n" + ts + "\n" + nonce + "\n" + string(body)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(canonical))
+	expected := hex.EncodeToString(mac.Sum(nil))
+
+	if !hmac.Equal([]byte(expected), []byte(sig)) {
+		t.Fatalf("signature mismatch: expected %s, got %s (canonical=%q)", expected, sig, canonical)
+	}
+}
+
+func TestClientSendsRequiredHeadersAndValidHMAC(t *testing.T) {
+	const secret = "rshco_teletrabajo_secret_sign_2026_key"
+	var seenPaths []string
+	var seenNonces = map[string]bool{}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotClient = r.Header.Get("X-App-Client")
-		gotVersion = r.Header.Get("X-App-Version")
-		gotAccept = r.Header.Get("Accept")
-		gotAuth = r.Header.Get("Authorization")
+		if r.Header.Get("X-App-Client") != "rshco_desktop_v1" {
+			t.Fatalf("unexpected X-App-Client: %q", r.Header.Get("X-App-Client"))
+		}
+		if r.Header.Get("X-App-Version") != "1.0.0" {
+			t.Fatalf("unexpected X-App-Version: %q", r.Header.Get("X-App-Version"))
+		}
+		if r.Header.Get("Accept") != "application/json" {
+			t.Fatalf("unexpected Accept: %q", r.Header.Get("Accept"))
+		}
+
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyLikeLaravel(t, r, body, secret)
+
+		nonce := r.Header.Get("X-Nonce")
+		if seenNonces[nonce] {
+			t.Fatalf("duplicate nonce: %q", nonce)
+		}
+		seenNonces[nonce] = true
+		seenPaths = append(seenPaths, r.URL.Path)
+
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": 1})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": 1, "token": "tok_abc"})
 	}))
 	defer srv.Close()
 
 	settings := config.Load()
-	settings.APIBaseURL = srv.URL
+	settings.APIBaseURL = srv.URL + "/api"
 	client := NewClient(settings)
 
-	if _, err := client.MisMarcacionesHoy("tok_123"); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if _, err := client.Login("12345678", "secret"); err != nil {
+		t.Fatalf("login failed: %v", err)
+	}
+	if _, err := client.MisMarcacionesHoy("tok_abc"); err != nil {
+		t.Fatalf("hoy failed: %v", err)
+	}
+	if _, err := client.RegistrarMarcacion("tok_abc", "ENTRADA", "HOST|GUID|hash"); err != nil {
+		t.Fatalf("marcar failed: %v", err)
 	}
 
-	if gotClient != "rshco_desktop_v1" {
-		t.Fatalf("expected X-App-Client=rshco_desktop_v1, got %q", gotClient)
+	if len(seenPaths) != 3 {
+		t.Fatalf("expected 3 requests, got %d", len(seenPaths))
 	}
-	if gotVersion != "1.0.0" {
-		t.Fatalf("expected X-App-Version=1.0.0, got %q", gotVersion)
-	}
-	if gotAccept != "application/json" {
-		t.Fatalf("expected Accept=application/json, got %q", gotAccept)
-	}
-	if gotAuth != "Bearer tok_123" {
-		t.Fatalf("expected Authorization='Bearer tok_123', got %q", gotAuth)
+	if seenPaths[0] != "/api/login" || seenPaths[1] != "/api/mis-marcaciones-hoy" || seenPaths[2] != "/api/registrar-marcacion" {
+		t.Fatalf("unexpected paths: %v", seenPaths)
 	}
 }

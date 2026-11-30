@@ -7,18 +7,22 @@ import (
 )
 
 const (
-	DefaultAPIBaseURL = "https://asistencia.macrocompany.net.pe/api"
-	DefaultAppClient  = "rshco_desktop_v1"
-	DefaultAppVersion = "1.0.0"
-	DefaultListenAddr = "127.0.0.1:8765"
+	DefaultAPIBaseURL       = "https://asistencia.macrocompany.net.pe/api"
+	DefaultAppClient        = "rshco_desktop_v1"
+	DefaultAppVersion       = "1.0.0"
+	DefaultDesktopAPISecret = "rshco_teletrabajo_secret_sign_2026_key"
+	DefaultGitHubRepo       = "ilandbz/marcador_asistencia_remoto"
+	DefaultListenAddr       = "127.0.0.1:8765"
 )
 
 type Settings struct {
-	APIBaseURL  string
-	AppClient   string
-	AppVersion  string
-	ListenAddr  string
-	HTTPTimeout time.Duration
+	APIBaseURL       string
+	AppClient        string
+	AppVersion       string
+	DesktopAPISecret string
+	GitHubRepo       string
+	ListenAddr       string
+	HTTPTimeout      time.Duration
 }
 
 func Load() Settings {
@@ -38,16 +42,28 @@ func Load() Settings {
 		appVersion = DefaultAppVersion
 	}
 
+	desktopSecret := strings.TrimSpace(os.Getenv("DESKTOP_API_SECRET"))
+	if desktopSecret == "" {
+		desktopSecret = DefaultDesktopAPISecret
+	}
+
+	githubRepo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
+	if githubRepo == "" {
+		githubRepo = DefaultGitHubRepo
+	}
+
 	listenAddr := strings.TrimSpace(os.Getenv("LISTEN_ADDR"))
 	if listenAddr == "" {
 		listenAddr = DefaultListenAddr
 	}
 
 	return Settings{
-		APIBaseURL:  apiURL,
-		AppClient:   appClient,
-		AppVersion:  appVersion,
-		ListenAddr:  listenAddr,
-		HTTPTimeout: 15 * time.Second,
+		APIBaseURL:       apiURL,
+		AppClient:        appClient,
+		AppVersion:       appVersion,
+		DesktopAPISecret: desktopSecret,
+		GitHubRepo:       githubRepo,
+		ListenAddr:       listenAddr,
+		HTTPTimeout:      15 * time.Second,
 	}
 }

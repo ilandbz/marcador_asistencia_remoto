@@ -11,6 +11,7 @@ import (
 	"marcador-asistencia/config"
 	"marcador-asistencia/device"
 	"marcador-asistencia/storage"
+	"marcador-asistencia/updater"
 )
 
 type Server struct {
@@ -42,6 +43,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/local/hoy", s.handleHoy)
 	mux.HandleFunc("/local/marcar", s.handleMarcar)
 	mux.HandleFunc("/local/shutdown", s.handleShutdown)
+	mux.HandleFunc("/local/update/check", s.handleUpdateCheck)
+	mux.HandleFunc("/local/update/apply", s.handleUpdateApply)
 
 	sub, err := fs.Sub(s.webFS, "web")
 	if err != nil {
@@ -198,6 +201,49 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	if s.onShutdown != nil {
 		go s.onShutdown()
 	}
+}
+
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Método no permitido"})
+		return
+	}
+	info := updater.CheckLatest(s.settings.AppVersion, s.settings.GitHubRepo)
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Método no permitido"})
+		return
+	}
+
+	var body struct {
+		DownloadURL string `json:"download_url"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+
+	dlURL := body.DownloadURL
+	releaseURL := ""
+	if dlURL == "" {
+		info := updater.CheckLatest(s.settings.AppVersion, s.settings.GitHubRepo)
+		dlURL = info.DownloadURL
+		releaseURL = info.ReleaseURL
+	}
+
+	if err := updater.ApplyUpdate(dlURL, s.onShutdown); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"ok":          0,
+			"mensaje":     err.Error(),
+			"release_url": releaseURL,
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      1,
+		"mensaje": "Actualización instalada. Reiniciando aplicación...",
+	})
 }
 
 func (s *Server) writeUpstreamError(w http.ResponseWriter, err error) {

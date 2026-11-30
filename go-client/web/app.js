@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 
 let currentDeviceCode = "";
+let pendingUpdate = null;
 
 function showAlert(msg, isError = false) {
   const container = $("toast-container");
@@ -141,11 +142,70 @@ function open403Modal(msg, code) {
   $("modal-403").hidden = false;
 }
 
+function open426Modal(msg, downloadUrl) {
+  $("modal-426-msg").textContent = msg || "Hay una nueva versión disponible. Actualiza para continuar.";
+  const link = $("btn-426-link");
+  const url = downloadUrl || (pendingUpdate && (pendingUpdate.download_url || pendingUpdate.release_url)) || "";
+  if (url) {
+    link.href = url;
+    link.hidden = false;
+  } else {
+    link.hidden = true;
+  }
+  $("modal-426").hidden = false;
+}
+
+async function checkForUpdates() {
+  try {
+    const res = await apiFetch("/local/update/check");
+    if (res.ok && res.data && res.data.available) {
+      pendingUpdate = res.data;
+      $("update-banner-text").textContent = `Nueva versión v${res.data.latest_version} disponible (actual: v${res.data.current_version}).`;
+      $("update-banner").hidden = false;
+    }
+  } catch {
+    // Silencioso si no hay conexión a GitHub
+  }
+}
+
+async function applyUpdate(triggerBtn, customDownloadUrl = "") {
+  const originalText = triggerBtn.textContent;
+  triggerBtn.disabled = true;
+  triggerBtn.textContent = "Descargando actualización...";
+
+  try {
+    const dlUrl = customDownloadUrl || (pendingUpdate && pendingUpdate.download_url) || "";
+    const res = await apiFetch("/local/update/apply", {
+      method: "POST",
+      body: JSON.stringify({ download_url: dlUrl }),
+    });
+    if (!res.ok || res.data.ok !== 1) {
+      showAlert(res.data.mensaje || "No se pudo actualizar automáticamente.", true);
+      if (res.data.release_url) {
+        window.open(res.data.release_url, "_blank", "noopener");
+      }
+      return;
+    }
+
+    showAlert("Actualización instalada. Reiniciando...");
+    setTimeout(() => {
+      window.location.reload();
+    }, 2200);
+  } finally {
+    triggerBtn.disabled = false;
+    triggerBtn.textContent = originalText;
+  }
+}
+
 async function loadHoy() {
   const res = await apiFetch("/local/hoy");
   if (res.status === 401) {
     setAuthUI(false);
     showAlert("Tu sesión venció. Inicia sesión nuevamente.", true);
+    return;
+  }
+  if (res.status === 426) {
+    open426Modal(res.data.mensaje, res.data.detalle && res.data.detalle.download_url);
     return;
   }
   if (!res.ok || res.data.ok !== 1) {
@@ -173,6 +233,8 @@ async function init() {
   } else {
     setAuthUI(false);
   }
+
+  checkForUpdates();
 }
 
 $("btn-toggle-pass").addEventListener("click", () => {
@@ -201,6 +263,10 @@ $("login-form").addEventListener("submit", async (e) => {
       body: JSON.stringify({ dni, password }),
     });
     if (!res.ok) {
+      if (res.status === 426) {
+        open426Modal(res.data.mensaje, res.data.detalle && res.data.detalle.download_url);
+        return;
+      }
       showAlert(res.data.mensaje || "Credenciales incorrectas.", true);
       return;
     }
@@ -237,6 +303,10 @@ async function handleMarcar(tipo) {
     }
     if (res.status === 403) {
       open403Modal(res.data.mensaje, res.data.device_code);
+      return;
+    }
+    if (res.status === 426) {
+      open426Modal(res.data.mensaje, res.data.detalle && res.data.detalle.download_url);
       return;
     }
     if (!res.ok || res.data.ok !== 1) {
@@ -286,6 +356,12 @@ $("btn-confirm-logout").addEventListener("click", async () => {
 $("btn-copy-main").addEventListener("click", () => copyText(currentDeviceCode));
 $("btn-copy-modal").addEventListener("click", () => copyText(currentDeviceCode));
 $("btn-close-modal").addEventListener("click", () => { $("modal-403").hidden = true; });
+$("btn-update-now").addEventListener("click", () => applyUpdate($("btn-update-now")));
+$("btn-426-update").addEventListener("click", () => {
+  const link = $("btn-426-link");
+  const url = (!link.hidden && link.href.endsWith(".exe")) ? link.href : "";
+  applyUpdate($("btn-426-update"), url);
+});
 
 $("btn-shutdown").addEventListener("click", async () => {
   const btn = $("btn-shutdown");

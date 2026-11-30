@@ -2,10 +2,16 @@ package api
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"marcador-asistencia/config"
@@ -38,6 +44,24 @@ func NewClient(settings config.Settings) *Client {
 	}
 }
 
+func generateNonce() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func signRequest(method, urlPath, timestamp, nonce string, body []byte, secret string) string {
+	if urlPath == "" {
+		urlPath = "/"
+	}
+	canonical := strings.ToUpper(method) + "\n" + urlPath + "\n" + timestamp + "\n" + nonce + "\n" + string(body)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(canonical))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (c *Client) request(method, path, token string, payload any) (map[string]any, error) {
 	url := c.settings.APIBaseURL + path
 
@@ -53,7 +77,7 @@ func (c *Client) request(method, path, token string, payload any) (map[string]an
 	var resp *http.Response
 	var lastErr error
 
-	// Hasta 3 intentos ante errores de red/timeout (similar a tenacity en Python)
+	// Hasta 3 intentos ante errores de red/timeout (generando nonce y timestamp nuevos por intento)
 	delays := []time.Duration{700 * time.Millisecond, 1400 * time.Millisecond}
 	for attempt := 0; attempt < 3; attempt++ {
 		var bodyReader io.Reader
@@ -72,6 +96,18 @@ func (c *Client) request(method, path, token string, payload any) (map[string]an
 		req.Header.Set("X-App-Version", c.settings.AppVersion)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
+		}
+
+		if c.settings.DesktopAPISecret != "" {
+			nonce, err := generateNonce()
+			if err != nil {
+				return nil, err
+			}
+			ts := strconv.FormatInt(time.Now().Unix(), 10)
+			sig := signRequest(req.Method, req.URL.Path, ts, nonce, bodyBytes, c.settings.DesktopAPISecret)
+			req.Header.Set("X-Timestamp", ts)
+			req.Header.Set("X-Nonce", nonce)
+			req.Header.Set("X-Signature", sig)
 		}
 
 		resp, lastErr = c.http.Do(req)

@@ -14,6 +14,7 @@ import (
 	"marcador-asistencia/config"
 	"marcador-asistencia/server"
 	"marcador-asistencia/storage"
+	"marcador-asistencia/updater"
 )
 
 //go:embed web/*
@@ -34,6 +35,8 @@ func isAlreadyRunning(addr string) bool {
 }
 
 func main() {
+	updater.CleanupOldBinary()
+
 	settings := config.Load()
 	url := fmt.Sprintf("http://%s", settings.ListenAddr)
 
