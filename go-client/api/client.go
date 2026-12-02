@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"marcador-asistencia/config"
@@ -31,8 +32,10 @@ func (e *ApiError) Error() string {
 }
 
 type Client struct {
-	settings config.Settings
-	http     *http.Client
+	settings    config.Settings
+	http        *http.Client
+	mu          sync.RWMutex
+	clockOffset int64 // diferencia en segundos (serverUnix - localUnix)
 }
 
 func NewClient(settings config.Settings) *Client {
@@ -62,6 +65,69 @@ func signRequest(method, urlPath, timestamp, nonce string, body []byte, secret s
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+func (c *Client) currentTimestamp() int64 {
+	c.mu.RLock()
+	offset := c.clockOffset
+	c.mu.RUnlock()
+	return time.Now().Unix() + offset
+}
+
+func (c *Client) syncClockFromResponse(resp *http.Response) (int64, bool) {
+	if resp == nil {
+		return 0, false
+	}
+	dateStr := resp.Header.Get("Date")
+	if dateStr == "" {
+		return 0, false
+	}
+	t, err := http.ParseTime(dateStr)
+	if err != nil {
+		return 0, false
+	}
+	serverUnix := t.Unix()
+	c.mu.Lock()
+	c.clockOffset = serverUnix - time.Now().Unix()
+	c.mu.Unlock()
+	return serverUnix, true
+}
+
+func (c *Client) doOnce(method, url, token string, bodyBytes []byte) (*http.Response, int64, error) {
+	var bodyReader io.Reader
+	if bodyBytes != nil {
+		bodyReader = bytes.NewReader(bodyBytes)
+	}
+
+	req, err := http.NewRequest(method, url, bodyReader)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-App-Client", c.settings.AppClient)
+	req.Header.Set("X-App-Version", c.settings.AppVersion)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	var sentTS int64
+	if c.settings.DesktopAPISecret != "" {
+		nonce, err := generateNonce()
+		if err != nil {
+			return nil, 0, err
+		}
+		sentTS = c.currentTimestamp()
+		tsStr := strconv.FormatInt(sentTS, 10)
+		sig := signRequest(req.Method, req.URL.Path, tsStr, nonce, bodyBytes, c.settings.DesktopAPISecret)
+		req.Header.Set("X-Timestamp", tsStr)
+		req.Header.Set("X-Nonce", nonce)
+		req.Header.Set("X-Signature", sig)
+	}
+
+	resp, err := c.http.Do(req)
+	return resp, sentTS, err
+}
+
 func (c *Client) request(method, path, token string, payload any) (map[string]any, error) {
 	url := c.settings.APIBaseURL + path
 
@@ -75,42 +141,13 @@ func (c *Client) request(method, path, token string, payload any) (map[string]an
 	}
 
 	var resp *http.Response
+	var sentTS int64
 	var lastErr error
 
 	// Hasta 3 intentos ante errores de red/timeout (generando nonce y timestamp nuevos por intento)
 	delays := []time.Duration{700 * time.Millisecond, 1400 * time.Millisecond}
 	for attempt := 0; attempt < 3; attempt++ {
-		var bodyReader io.Reader
-		if bodyBytes != nil {
-			bodyReader = bytes.NewReader(bodyBytes)
-		}
-
-		req, err := http.NewRequest(method, url, bodyReader)
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-App-Client", c.settings.AppClient)
-		req.Header.Set("X-App-Version", c.settings.AppVersion)
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-
-		if c.settings.DesktopAPISecret != "" {
-			nonce, err := generateNonce()
-			if err != nil {
-				return nil, err
-			}
-			ts := strconv.FormatInt(time.Now().Unix(), 10)
-			sig := signRequest(req.Method, req.URL.Path, ts, nonce, bodyBytes, c.settings.DesktopAPISecret)
-			req.Header.Set("X-Timestamp", ts)
-			req.Header.Set("X-Nonce", nonce)
-			req.Header.Set("X-Signature", sig)
-		}
-
-		resp, lastErr = c.http.Do(req)
+		resp, sentTS, lastErr = c.doOnce(method, url, token, bodyBytes)
 		if lastErr == nil {
 			break
 		}
@@ -120,6 +157,25 @@ func (c *Client) request(method, path, token string, payload any) (map[string]an
 	}
 	if lastErr != nil {
 		return nil, fmt.Errorf("error de conexión con el servidor: %w", lastErr)
+	}
+
+	// Sincronizar desfase de reloj usando la cabecera Date del servidor.
+	// Si el reloj local estaba desfasado (>30s) y el servidor devolvió 401, reintentamos una vez ya sincronizado.
+	if serverUnix, ok := c.syncClockFromResponse(resp); ok && resp.StatusCode == http.StatusUnauthorized && c.settings.DesktopAPISecret != "" {
+		diff := serverUnix - sentTS
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 30 {
+			_ = resp.Body.Close()
+			retryResp, _, retryErr := c.doOnce(method, url, token, bodyBytes)
+			if retryErr == nil {
+				resp = retryResp
+				_, _ = c.syncClockFromResponse(resp)
+			} else {
+				return nil, fmt.Errorf("error de conexión con el servidor: %w", retryErr)
+			}
+		}
 	}
 	defer resp.Body.Close()
 

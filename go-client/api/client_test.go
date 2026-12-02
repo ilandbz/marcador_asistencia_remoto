@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"marcador-asistencia/config"
 )
@@ -87,5 +89,52 @@ func TestClientSendsRequiredHeadersAndValidHMAC(t *testing.T) {
 	}
 	if seenPaths[0] != "/api/login" || seenPaths[1] != "/api/mis-marcaciones-hoy" || seenPaths[2] != "/api/registrar-marcacion" {
 		t.Fatalf("unexpected paths: %v", seenPaths)
+	}
+}
+
+func TestClientAutoSyncsClockOffsetFromServerDate(t *testing.T) {
+	const secret = "rshco_teletrabajo_secret_sign_2026_key"
+	// Simula que el servidor tiene una hora 2 horas adelantada respecto al reloj local
+	simulatedServerNow := time.Now().UTC().Add(2 * time.Hour)
+	attempts := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyLikeLaravel(t, r, body, secret)
+
+		w.Header().Set("Date", simulatedServerNow.Format(http.TimeFormat))
+		w.Header().Set("Content-Type", "application/json")
+
+		ts, _ := strconv.ParseInt(r.Header.Get("X-Timestamp"), 10, 64)
+		diff := simulatedServerNow.Unix() - ts
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 300 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"message": "Firma digital de escritorio inválida o petición caducada"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": 1, "token": "tok_synced"})
+	}))
+	defer srv.Close()
+
+	settings := config.Load()
+	settings.APIBaseURL = srv.URL + "/api"
+	client := NewClient(settings)
+
+	data, err := client.Login("12345678", "secret")
+	if err != nil {
+		t.Fatalf("expected auto-resync login to succeed, got %v", err)
+	}
+	if data["token"] != "tok_synced" {
+		t.Fatalf("expected tok_synced, got %v", data["token"])
+	}
+	if attempts != 2 {
+		t.Fatalf("expected 2 attempts (initial + synced retry), got %d", attempts)
 	}
 }
